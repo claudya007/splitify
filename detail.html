@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detail Tagihan - Splitify</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-dark bg-primary shadow-sm mb-4">
+    <div class="container">
+        <a class="navbar-brand fw-bold" href="index.html">← Kembali ke Splitify</a>
+        <span class="navbar-text text-white fw-semibold" id="billTitle">Memuat...</span>
+    </div>
+</nav>
+
+<div class="container mb-5">
+    <div class="row g-4">
+        <div class="col-lg-5">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-white fw-bold">1. Daftar Orang (Patungan)</div>
+                <div class="card-body">
+                    <form id="personForm" class="input-group mb-3">
+                        <input type="text" id="personName" class="form-control" placeholder="Nama teman..." required>
+                        <button class="btn btn-primary" type="submit">Tambah</button>
+                    </form>
+                    <div id="peopleList" class="d-flex flex-wrap gap-2"></div>
+                </div>
+            </div>
+
+            <div class="card shadow-sm border-0">
+                <div class="card-header bg-white fw-bold">2. Tambah Menu / Item</div>
+                <div class="card-body">
+                    <form id="itemForm">
+                        <div class="mb-2">
+                            <label class="form-label small">Nama Menu</label>
+                            <input type="text" id="itemName" class="form-control" placeholder="Contoh: Nasi Goreng" required>
+                        </div>
+                        <div class="row mb-3">
+                            <div class="col-8">
+                                <label class="form-label small">Harga Satuan (Rp)</label>
+                                <input type="number" id="itemPrice" class="form-control" required min="1">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small">Qty</label>
+                                <input type="number" id="itemQty" class="form-control" value="1" required min="1">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small d-block">Dibagi ke siapa saja?</label>
+                            <div id="peopleCheckboxes"></div>
+                        </div>
+                        <button type="submit" id="saveItemBtn" class="btn btn-success w-100">Simpan Item</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            <div class="card shadow-sm border-0 mb-4">
+                <div class="card-header bg-white fw-bold">3. Daftar Pesanan</div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Menu</th>
+                                    <th>Harga</th>
+                                    <th>Dibagi ke</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody id="itemList"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card shadow-sm border-0 border-top border-primary border-4">
+                <div class="card-header bg-white fw-bold d-flex justify-content-between">
+                    <span>4. Ringkasan Tagihan per Orang</span>
+                    <span class="text-muted small" id="taxInfo"></span>
+                </div>
+                <div class="card-body">
+                    <ul class="list-group list-group-flush mb-3" id="summaryList"></ul>
+                    <div class="d-flex justify-content-between bg-light p-3 rounded">
+                        <span class="fw-bold">Total Keseluruhan (+ Pajak & Service)</span>
+                        <span class="fw-bold fs-5 text-success" id="grandTotal">Rp 0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const params = new URLSearchParams(window.location.search);
+const billId = params.get('id');
+const rupiah = (n) => 'Rp ' + Math.round(n).toLocaleString('id-ID');
+
+async function loadDetail() {
+    const res = await fetch(`api.php?action=get_detail&id=${billId}`);
+    if (!res.ok) {
+        document.body.innerHTML = '<div class="container py-5">Tagihan tidak ditemukan. <a href="index.html">Kembali</a></div>';
+        return;
+    }
+    const { bill, people, items } = await res.json();
+
+    document.getElementById('billTitle').textContent = bill.title;
+    document.getElementById('taxInfo').textContent = `Tax ${bill.tax_percent}% | Svc ${bill.service_percent}%`;
+
+    const peopleMap = {};
+    const totals = {};
+    people.forEach(p => {
+        peopleMap[p.id] = p.name;
+        totals[p.id] = 0;
+    });
+
+    // Daftar Orang
+    document.getElementById('peopleList').innerHTML = people.length
+        ? people.map(p => `<span class="badge bg-light text-dark border p-2 fs-6">${p.name} <a href="#" onclick="deletePerson(${p.id}); return false;" class="text-danger text-decoration-none ms-1">&times;</a></span>`).join('')
+        : '<small class="text-muted">Tambahkan minimal 1 orang terlebih dahulu.</small>';
+
+    // Checkbox Orang
+    document.getElementById('peopleCheckboxes').innerHTML = people.map(p => `
+        <div class="form-check form-check-inline">
+            <input class="form-check-input person-cb" type="checkbox" value="${p.id}" id="p_${p.id}" checked>
+            <label class="form-check-label" for="p_${p.id}">${p.name}</label>
+        </div>
+    `).join('');
+    document.getElementById('saveItemBtn').disabled = people.length === 0;
+
+    // Daftar Item & Perhitungan
+    let grandSubtotal = 0;
+    document.getElementById('itemList').innerHTML = items.length ? items.map(item => {
+        const subtotal = Number(item.price) * Number(item.qty);
+        grandSubtotal += subtotal;
+        const validIds = item.assigned_ids.filter(pid => peopleMap[pid]);
+        if (validIds.length > 0) {
+            const share = subtotal / validIds.length;
+            validIds.forEach(pid => totals[pid] += share);
+        }
+        return `
+            <tr>
+                <td>
+                    <div class="fw-semibold">${item.item_name}</div>
+                    <small class="text-muted">${item.qty} x ${rupiah(item.price)}</small>
+                </td>
+                <td>${rupiah(subtotal)}</td>
+                <td>${validIds.map(pid => `<span class="badge bg-secondary me-1">${peopleMap[pid]}</span>`).join('')}</td>
+                <td class="text-end"><button onclick="deleteItem(${item.id})" class="btn btn-sm btn-outline-danger">&times;</button></td>
+            </tr>
+        `;
+    }).join('') : '<tr><td colspan="4" class="text-center text-muted py-3">Belum ada item ditambahkan.</td></tr>';
+
+    // Ringkasan
+    const multiplier = 1 + (Number(bill.tax_percent) + Number(bill.service_percent)) / 100;
+    document.getElementById('summaryList').innerHTML = people.map(p => `
+        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+            <div>
+                <span class="fw-bold fs-6">${p.name}</span>
+                <div class="small text-muted">Subtotal: ${rupiah(totals[p.id])}</div>
+            </div>
+            <span class="fs-5 fw-bold text-primary">${rupiah(totals[p.id] * multiplier)}</span>
+        </li>
+    `).join('');
+    document.getElementById('grandTotal').textContent = rupiah(grandSubtotal * multiplier);
+}
+
+document.getElementById('personForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await fetch('api.php?action=add_person', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bill_id: billId, name: document.getElementById('personName').value })
+    });
+    document.getElementById('personName').value = '';
+    loadDetail();
+});
+
+async function deletePerson(id) {
+    await fetch(`api.php?action=delete_person&id=${id}`);
+    loadDetail();
+}
+
+document.getElementById('itemForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const checked = Array.from(document.querySelectorAll('.person-cb:checked')).map(cb => cb.value);
+    await fetch('api.php?action=add_item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            bill_id: billId,
+            item_name: document.getElementById('itemName').value,
+            price: document.getElementById('itemPrice').value,
+            qty: document.getElementById('itemQty').value,
+            people: checked
+        })
+    });
+    e.target.reset();
+    document.getElementById('itemQty').value = 1;
+    loadDetail();
+});
+
+async function deleteItem(id) {
+    await fetch(`api.php?action=delete_item&id=${id}`);
+    loadDetail();
+}
+
+loadDetail();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
